@@ -117,7 +117,19 @@ function getJobFunctionsForUnits(selectedUnits) {
 function jobFunctionOptionsForBuFilter(buFilterId, fallbackRecords) {
   var buState = multiFilterState[buFilterId];
   if (buState && isMultiFilterNarrowed(buFilterId)) {
-    return getJobFunctionsForUnits(buState.selected);
+    // 選項＝Manager Information 對照表登記的職務 ＋ Unit HR Mapping 登記的職務 ＋ 這些單位的人選資料裡實際出現過的職務。
+    // 以前只看 Manager Information，導致人選資料裡明明有的職務（例如營管的 IS）因為對照表沒登記，篩選列就選不到。
+    var sel = buState.selected;
+    var set = new Set(getJobFunctionsForUnits(sel));
+    unitHrMappingData.forEach(function(rec){
+      if (sel.has(String(rec['單位']||'').trim())) splitMultiValue(rec['Job Function']).forEach(function(v){ if (v) set.add(v); });
+    });
+    (fallbackRecords || []).forEach(function(d){
+      if (splitMultiValue(d['單位']).some(function(u){ return sel.has(u); })) {
+        splitMultiValue(d['Job Function']).forEach(function(v){ if (v) set.add(v); });
+      }
+    });
+    return [...set].sort();
   }
   return buildMultiValueOptions(fallbackRecords, function(d){ return d['Job Function']; });
 }
