@@ -4801,7 +4801,60 @@ function clearFormInviterMsSelection(uid) {
 function runFormAutoSyncIfNeeded(hidden) {
   var field = hidden.getAttribute('data-field');
   if (field === 'Inviter') handleInviterInputChange(hidden);
-  if (field === '單位') refreshNewCandInviterOptions();
+  if (field === '單位') { syncNewCandUnitJobOptions('單位'); refreshNewCandInviterOptions(); }
+  if (field === 'Job Function') { syncNewCandUnitJobOptions('Job Function'); refreshNewCandInviterOptions(); }
+}
+
+// ===== 新增人選表單：單位 ↔ Job Function 互相連動 =====
+// 對照資料來源：Unit HR Mapping（單位＋Job Function）與 Manager Information（單位＋Job Function）兩張表合併。
+// 先選單位 → Job Function 只列出該單位有的職務，只有一個時自動帶入；
+// 先選 Job Function → 單位只列出有這個職務的單位，只有一個時自動帶入。
+function getUnitJobPairs() {
+  var pairs = [];
+  unitHrMappingData.forEach(function(rec){
+    var u = String(rec['單位']||'').trim();
+    if (!u) return;
+    splitMultiValue(rec['Job Function']).forEach(function(j){ if (j) pairs.push({u:u, j:j}); });
+  });
+  managerInfoData.forEach(function(m){
+    var u = String(m.BU||'').trim();
+    if (!u) return;
+    splitMultiValue(m.JobFunction).forEach(function(j){ if (j) pairs.push({u:u, j:j}); });
+  });
+  return pairs;
+}
+function rebuildNewCandMsField(field, options, newValue) {
+  var hidden = document.querySelector(getNewCandFormSelector() + '[data-field="' + field + '"]');
+  if (!hidden) return;
+  var wrapper = hidden.closest('.ms-dropdown');
+  if (!wrapper) return;
+  wrapper.outerHTML = buildFormInviterMultiSelectInput('new-cand-input', field, options, newValue === undefined ? hidden.value : newValue);
+}
+function syncNewCandUnitJobOptions(changedField) {
+  var drop = MAINTAIN_DROPDOWNS['Candidate Records'] || {};
+  var unitHidden = document.querySelector(getNewCandFormSelector() + '[data-field="單位"]');
+  var jobHidden = document.querySelector(getNewCandFormSelector() + '[data-field="Job Function"]');
+  if (!unitHidden || !jobHidden) return;
+  var pairs = getUnitJobPairs();
+  var units = splitMultiValue(unitHidden.value);
+  var jobs = splitMultiValue(jobHidden.value);
+  var allUnits = drop['單位'] ? drop['單位']() : [];
+  // 完整的 Job Function 選項：原本（人選資料裡出現過的）再加上對照表裡有登記的職務，
+  // 這樣就算某個單位的職務還沒有任何人選用過，先選單位後也選得到
+  var allJobs = (drop['Job Function'] ? drop['Job Function']() : []).slice();
+  pairs.forEach(function(p){ if (allJobs.indexOf(p.j) < 0) allJobs.push(p.j); });
+  allJobs.sort();
+
+  if (changedField === '單位') {
+    var jf = units.length ? [...new Set(pairs.filter(function(p){ return units.indexOf(p.u) >= 0; }).map(function(p){ return p.j; }))].sort() : [];
+    if (!units.length || !jf.length) { rebuildNewCandMsField('Job Function', allJobs); return; } // 沒選單位、或對照表查不到這個單位：不限制
+    rebuildNewCandMsField('Job Function', jf, (!jobs.length && jf.length === 1) ? jf[0] : undefined);
+  } else {
+    var us = jobs.length ? [...new Set(pairs.filter(function(p){ return jobs.indexOf(p.j) >= 0; }).map(function(p){ return p.u; }))].sort() : [];
+    if (allUnits.length) us = us.filter(function(u){ return allUnits.indexOf(u) >= 0; }); // 尊重目前身分可看的單位範圍
+    if (!jobs.length || !us.length) { rebuildNewCandMsField('單位', allUnits); return; }
+    rebuildNewCandMsField('單位', us, (!units.length && us.length === 1) ? us[0] : undefined);
+  }
 }
 
 // 「單位」改變時（勾選／新增／清除），依 Manager Information 重新篩出這個單位的 Inviter 名單，
@@ -4939,6 +4992,7 @@ function renderNewCandidateFields() {
 
   document.getElementById('newCandFields').querySelectorAll('textarea.new-cand-input:not(.ta-scrollable)').forEach(autoGrowTextarea);
   document.getElementById('newCandDupWarning').style.display = 'none';
+  syncNewCandUnitJobOptions('單位'); // 一開始就讓 Job Function 選項包含對照表裡登記的職務（尚未選單位時不限制）
 }
 
 // 依內容自動調整 textarea 高度（先歸零再抓 scrollHeight，避免內容變短時高度卡住不縮回去）
